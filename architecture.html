@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Secure Password Vault Backup API — Architecture</title>
+<style>
+  :root{
+    --bg:#0b1020; --bg2:#0e1527; --panel:#111a2e; --box:#0f1830; --line:#22304d;
+    --ink:#e7ecf5; --muted:#93a1bd; --faint:#64748b;
+    --client:#34d399; --server:#60a5fa; --secret:#fbbf24; --ok:#4ade80; --danger:#f87171;
+    --spec:#c084fc; --gen:#9fb0c9;
+    --brand:#2f9e74;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:radial-gradient(1200px 700px at 70% -10%, #15203a 0%, var(--bg) 55%);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  code,.mono{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace}
+  a{color:var(--server)}
+  header{padding:22px 26px 10px;}
+  .title{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .title h1{font-size:21px;margin:0;font-weight:650;letter-spacing:.2px}
+  .title .badge{font-size:11px;color:var(--brand);border:1px solid var(--brand);border-radius:20px;padding:2px 10px;letter-spacing:.3px}
+  .sub{color:var(--muted);font-size:13px;margin:6px 0 0}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;margin:14px 0 2px;font-size:12px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:11px;height:11px;border-radius:3px;display:inline-block}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;padding:6px 26px 0;border-bottom:1px solid var(--line)}
+  .tab{background:transparent;border:0;color:var(--muted);padding:10px 14px;font-size:13.5px;cursor:pointer;
+    border-bottom:2px solid transparent;border-radius:6px 6px 0 0}
+  .tab:hover{color:var(--ink);background:#ffffff08}
+  .tab.active{color:var(--ink);border-bottom-color:var(--brand);background:#ffffff0a}
+  .wrap{display:flex;gap:18px;padding:16px 26px 30px;align-items:flex-start}
+  .stage{flex:1 1 auto;min-width:0;background:linear-gradient(180deg,var(--bg2),#0b1223);
+    border:1px solid var(--line);border-radius:14px;padding:10px 12px 6px;position:relative}
+  .stage .toolbar{display:flex;gap:10px;align-items:center;padding:4px 6px 8px}
+  .btn{background:#17223b;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer}
+  .btn:hover{border-color:var(--brand);color:#fff}
+  .hint{color:var(--faint);font-size:12px;margin-left:auto}
+  svg{width:100%;height:auto;display:block}
+  .view{display:none}
+  .view.active{display:block}
+
+  /* nodes */
+  .node{color:var(--server);cursor:pointer}
+  .node.client{color:var(--client)} .node.secret{color:var(--secret)}
+  .node.ok{color:var(--ok)} .node.danger{color:var(--danger)} .node.server{color:var(--server)}
+  .node.specific{color:var(--spec)} .node.generic{color:var(--gen)}
+  .node .box{fill:var(--box);stroke:currentColor;stroke-width:1.6;transition:stroke-width .12s, filter .12s}
+  .node:hover .box{stroke-width:2.6}
+  .node.sel .box{stroke-width:3;filter:drop-shadow(0 0 7px currentColor)}
+  .node.dashed .box{stroke-dasharray:6 5}
+  .node.pulse .box{filter:drop-shadow(0 0 11px currentColor);stroke-width:3}
+  .t-title{fill:currentColor;font-size:14px;font-weight:600;text-anchor:middle;dominant-baseline:middle}
+  .t-sub{fill:var(--muted);font-size:11.5px;text-anchor:middle;dominant-baseline:middle}
+  .goto{fill:currentColor;font-size:12px;opacity:.85;text-anchor:middle}
+
+  /* frames + edges */
+  .frame.client{color:var(--client)} .frame.server{color:var(--server)} .frame.secret{color:var(--secret)}
+  .frame .frect{fill:currentColor;fill-opacity:.035;stroke:currentColor;stroke-opacity:.4;stroke-width:1.3;stroke-dasharray:3 6}
+  .frame .flabel{fill:currentColor;opacity:.85;font-size:12px;font-weight:600;letter-spacing:.4px}
+  .edge{fill:none;stroke-width:2;opacity:.6;transition:opacity .12s,stroke-width .12s}
+  .edge.flow{stroke:var(--server)} .edge.key{stroke:var(--secret)}
+  .edge.reject{stroke:var(--danger);stroke-dasharray:5 5;opacity:.5}
+  .edge.ok{stroke:var(--ok)} .edge.tls{stroke:var(--client);stroke-width:3.4;opacity:.9}
+  .edge.hl{opacity:1;stroke-width:3.4}
+  .elab rect{fill:var(--bg);stroke:var(--line)} .elab text{fill:var(--muted);font-size:11px;text-anchor:middle}
+  .decor{fill:none;stroke:var(--faint);stroke-dasharray:4 7;stroke-width:1.2;opacity:.6}
+  .decor-t{fill:var(--faint);font-size:11px;letter-spacing:2px;text-anchor:middle}
+  .legtxt{fill:var(--muted);font-size:12px}
+  .sysedge,.badge,.syslabel,.laneT,.legtxt,.decor,.decor-t,.elab,.frame{pointer-events:none}
+  /* whiteboard system view */
+  .node .cyl-top{fill:none;stroke:currentColor;stroke-width:1.6;opacity:.75}
+  .node.note .box{fill:#0e1830;fill-opacity:.9;stroke-dasharray:0}
+  .sysedge{opacity:.9;transition:opacity .12s,stroke-width .12s}
+  .sysedge.hl{opacity:1;stroke-width:3.6}
+  .edge.hl{opacity:1;stroke-width:3.6}
+  .badge text{font-family:-apple-system,"Segoe UI",sans-serif}
+  .syslabel{fill:var(--muted);font-size:11px}
+  .syslabel.strong{fill:var(--ink);font-size:11.5px;font-weight:600}
+  .laneT{font-size:13px;font-weight:700;letter-spacing:.6px}
+  .calloutT{font-weight:700;font-size:12.5px;letter-spacing:.4px}
+  .calloutL{fill:var(--muted);font-size:11px}
+  .glyph{fill:none;stroke:currentColor;stroke-width:1.5;opacity:.85}
+
+  /* side panel */
+  .panel{flex:0 0 340px;max-width:340px;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:18px;position:sticky;top:14px}
+  .panel .chip{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;padding:3px 9px;border-radius:20px;
+    border:1px solid currentColor;display:inline-block}
+  .chip.client{color:var(--client)} .chip.server{color:var(--server)} .chip.secret{color:var(--secret)}
+  .chip.ok{color:var(--ok)} .chip.danger{color:var(--danger)}
+  .chip.specific{color:var(--spec)} .chip.generic{color:var(--gen)}
+  .panel h3{margin:12px 0 4px;font-size:16px}
+  .panel .file{font-size:12px;color:var(--secret);margin:2px 0 10px}
+  .panel p{font-size:13px;line-height:1.5;color:var(--ink);margin:8px 0}
+  .panel ul{margin:8px 0 0;padding-left:18px}
+  .panel li{font-size:12.5px;line-height:1.5;color:var(--muted);margin:5px 0}
+  .panel .goto-btn{margin-top:14px}
+  .panel .schema-h{margin:14px 0 2px;font-size:12px;color:var(--ink);font-weight:600}
+  .panel .schema-h code{color:var(--client)}
+  .panel table.schema{width:100%;border-collapse:collapse;font-size:11px;margin-top:4px}
+  .panel table.schema td{border-top:1px solid var(--line);padding:5px 7px;vertical-align:top;color:var(--muted);line-height:1.35}
+  .panel table.schema td.col{color:var(--ink);white-space:nowrap}
+  .panel table.schema td.ty{color:var(--secret);white-space:nowrap;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:10px}
+  .panel pre.code{background:#0b1322;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:12px 0 0;
+    font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.45;color:var(--ink);white-space:pre;overflow-x:auto}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;padding:12px 6px}
+  .card{background:var(--box);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card h4{margin:0 0 6px;font-size:14px;display:flex;gap:8px;align-items:center}
+  .card .k{font-size:12.5px;color:var(--ok);margin:7px 0 2px}
+  .card .x{font-size:12.5px;color:var(--danger);margin:7px 0 2px}
+  .card p{font-size:12.5px;color:var(--muted);line-height:1.5;margin:2px 0}
+  table.props{width:100%;border-collapse:collapse;margin:8px 6px;font-size:12.5px}
+  table.props td{border-top:1px solid var(--line);padding:9px 10px;vertical-align:top}
+  table.props td:first-child{color:var(--ink);width:38%;font-weight:600}
+  table.props td:last-child{color:var(--muted)}
+  /* database-schema view */
+  .schema-wrap{display:flex;gap:22px;flex-wrap:wrap;padding:14px 6px;align-items:flex-start}
+  .tbl{flex:1 1 340px;min-width:300px;background:var(--box);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .tbl .thead{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#13203a;border-bottom:1px solid var(--line)}
+  .tbl .tname{font-size:15px;font-weight:700;color:var(--client);font-family:"SF Mono",ui-monospace,Menlo,monospace}
+  .tbl .tmeta{margin-left:auto;font-size:11px;color:var(--faint)}
+  .trow{padding:9px 16px;border-top:1px solid #16233c}
+  .trow .r1{display:flex;align-items:center;gap:7px}
+  .cn{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--ink)}
+  .ct{margin-left:auto;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:10px;color:var(--secret);white-space:nowrap}
+  .cnote{font-size:11px;color:var(--muted);margin-top:3px}
+  .kb{font-size:8.5px;font-weight:800;letter-spacing:.3px;border-radius:4px;padding:1px 5px}
+  .kb.pk{color:#0b1020;background:var(--secret)} .kb.fk{color:#0b1020;background:var(--server)}
+  .kb.nl{color:var(--faint);background:transparent;border:1px solid var(--line);font-weight:600}
+  .rel{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:4px 6px;padding:12px 16px;background:var(--box);border:1px solid var(--line);border-radius:12px;font-size:12.5px;color:var(--muted)}
+  .rel b{color:var(--ink)} .rel .relk{font-family:"SF Mono",ui-monospace,Menlo,monospace;color:var(--server)}
+  .dbnote{margin:10px 6px;padding:11px 16px;border:1px dashed var(--line);border-radius:12px;font-size:12px;color:var(--faint)}
+  .dbnote b{color:var(--muted)} .dbnote code{color:var(--secret)}
+  footer{color:var(--faint);font-size:12px;padding:0 26px 26px}
+  @media(max-width:880px){ .wrap{flex-direction:column} .panel{position:static;flex-basis:auto;max-width:none;width:100%} }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">
+    <h1>Secure Password Vault Backup API</h1>
+    <span class="badge">ARCHITECTURE</span>
+  </div>
+  <p class="sub">Zero-knowledge vault backup. The client derives every key from <b>email + master password</b>, encrypts locally, and signs each request; the server stores an opaque blob it can never decrypt. This diagram mirrors the code in <code>vaultbackup/</code>.</p>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--client)"></i> client / crypto</span>
+    <span><i class="dot" style="background:var(--secret)"></i> secret material</span>
+    <span><i class="dot" style="background:var(--server)"></i> server / API</span>
+    <span><i class="dot" style="background:var(--ok)"></i> success</span>
+    <span><i class="dot" style="background:var(--danger)"></i> rejection</span>
+  </div>
+</header>
+
+<div class="tabs" id="tabs">
+  <button class="tab active" data-view="system">System</button>
+  <button class="tab" data-view="pipeline">Server Pipeline</button>
+  <button class="tab" data-view="keys">Key Derivation</button>
+  <button class="tab" data-view="schema">Database Schema</button>
+</div>
+
+<div class="wrap">
+  <div class="stage">
+    <div class="toolbar">
+      <span id="stage-title" style="font-size:13px;color:var(--muted)">System architecture — click any box for detail</span>
+      <span class="hint">hover a box to trace its connections</span>
+    </div>
+    <section class="view active" id="view-system"><svg id="svg-system"></svg></section>
+    <section class="view" id="view-pipeline"><svg id="svg-pipeline"></svg></section>
+    <section class="view" id="view-keys"><svg id="svg-keys"></svg></section>
+    <section class="view" id="view-schema"></section>
+  </div>
+
+  <aside class="panel" id="panel">
+    <span class="chip server">overview</span>
+    <h3>Explore the design</h3>
+    <p>Click a box in any view to see what it does, which file implements it, and the trade-off behind it. Everything here reflects the running code.</p>
+    <ul>
+      <li><b>System</b> — the trust boundary: client secrets vs. the zero-knowledge server.</li>
+      <li><b>Server Pipeline</b> — the six gates every signed request passes, and how each one rejects.</li>
+      <li><b>Key Derivation</b> — how one password becomes a signing key and a vault key.</li>
+      <li><b>Database Schema</b> — the SQLite tables, columns, and relationships.</li>
+    </ul>
+  </aside>
+</div>
+
+<footer>Static, self-contained diagram · see <code>DESIGN.md</code> and <code>README.md</code> for the full write-up.</footer>
+
+<script>
+const NS="http://www.w3.org/2000/svg";
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
+/* ---------- tiny data-driven SVG diagram engine ---------- */
+function anchor(n,side){
+  const cx=n.x+n.w/2, cy=n.y+n.h/2;
+  if(side==="top")    return {x:cx,y:n.y,nx:0,ny:-1};
+  if(side==="bottom") return {x:cx,y:n.y+n.h,nx:0,ny:1};
+  if(side==="left")   return {x:n.x,y:cy,nx:-1,ny:0};
+  return {x:n.x+n.w,y:cy,nx:1,ny:0};
+}
+function inferSides(a,b){
+  const dx=(b.x+b.w/2)-(a.x+a.w/2), dy=(b.y+b.h/2)-(a.y+a.h/2);
+  if(Math.abs(dy)>=Math.abs(dx)) return dy>0?["bottom","top"]:["top","bottom"];
+  return dx>0?["right","left"]:["left","right"];
+}
+function edgeGeom(nodes,e){
+  const a=nodes[e.from], b=nodes[e.to];
+  const [fs,ts]=(e.fromSide&&e.toSide)?[e.fromSide,e.toSide]:inferSides(a,b);
+  const s=anchor(a,fs), t=anchor(b,ts);
+  const dist=Math.hypot(t.x-s.x,t.y-s.y), o=Math.max(26,Math.min(90,dist*0.45));
+  const c1x=s.x+s.nx*o, c1y=s.y+s.ny*o, c2x=t.x+t.nx*o, c2y=t.y+t.ny*o;
+  const mx=(s.x+3*c1x+3*c2x+t.x)/8, my=(s.y+3*c1y+3*c2y+t.y)/8;
+  return {d:`M${s.x} ${s.y} C ${c1x} ${c1y} ${c2x} ${c2y} ${t.x} ${t.y}`, mx, my};
+}
+function nodeText(n){
+  const cx=n.x+n.w/2, cy=n.y+n.h/2, lh=18, sh=16;
+  const total=n.title.length*lh+(n.sub?sh:0);
+  let y=cy-total/2+lh/2, out="";
+  n.title.forEach((ln,i)=>{ out+=`<text class="t-title" x="${cx}" y="${y+i*lh}">${esc(ln)}</text>`; });
+  if(n.sub) out+=`<text class="t-sub" x="${cx}" y="${y+n.title.length*lh+2}">${esc(n.sub)}</text>`;
+  if(n.goto) out+=`<text class="goto" x="${n.x+n.w-13}" y="${n.y+17}">▶</text>`;
+  return out;
+}
+function markers(){
+  /* literal hex — var() is unreliable inside SVG presentation attributes */
+  const m=[["flow","#60a5fa"],["key","#fbbf24"],["reject","#f87171"],["ok","#4ade80"],["tls","#34d399"]];
+  return "<defs>"+m.map(([k,c])=>`<marker id="arr-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${c}"/></marker>`).join("")+"</defs>";
+}
+function build(view){
+  const V=VIEWS[view], nodes=V.nodes;
+  let out=markers();
+  (V.frames||[]).forEach(f=>{
+    out+=`<g class="frame ${f.accent}"><rect class="frect" x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" rx="14"/><text class="flabel" x="${f.x+16}" y="${f.y+22}">${esc(f.label)}</text></g>`;
+  });
+  out+=V.extras||"";
+  (V.edges||[]).forEach(e=>{
+    const g=edgeGeom(nodes,e), kind=e.kind||"flow";
+    out+=`<path class="edge ${kind} e-${e.from} e-${e.to}" d="${g.d}" marker-end="url(#arr-${kind})"/>`;
+    if(e.label){ const w=e.label.length*6.6+14;
+      out+=`<g class="elab"><rect x="${g.mx-w/2}" y="${g.my-10}" width="${w}" height="20" rx="6"/><text x="${g.mx}" y="${g.my+4}">${esc(e.label)}</text></g>`; }
+  });
+  Object.entries(nodes).forEach(([id,n])=>{
+    out+=`<g class="node ${n.accent}${n.dashed?" dashed":""}" data-id="${id}"><rect class="box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="12"/>${nodeText(n)}</g>`;
+  });
+  const svg=document.getElementById("svg-"+view);
+  svg.setAttribute("viewBox",V.viewBox);
+  svg.innerHTML=out;
+  wire(view);
+}
+function wire(view){
+  const svg=document.getElementById("svg-"+view);
+  svg.querySelectorAll(".node").forEach(g=>{
+    const id=g.getAttribute("data-id");
+    g.addEventListener("click",()=>select(view,id,g));
+    g.addEventListener("mouseenter",()=>svg.querySelectorAll(".e-"+id).forEach(p=>p.classList.add("hl")));
+    g.addEventListener("mouseleave",()=>svg.querySelectorAll(".e-"+id).forEach(p=>p.classList.remove("hl")));
+  });
+}
+
+/* ---------- bespoke "whiteboard" System view ---------- */
+function buildSystem(){
+  const G="#4ade80", R="#f87171", B="#60a5fa";
+  const tb=(cx,cy,title,sub)=>{
+    const lh=17,sh=15,total=title.length*lh+(sub?sh:0); let y=cy-total/2+lh/2,o="";
+    title.forEach((ln,i)=>o+=`<text class="t-title" x="${cx}" y="${y+i*lh}">${esc(ln)}</text>`);
+    if(sub)o+=`<text class="t-sub" x="${cx}" y="${y+title.length*lh+2}">${esc(sub)}</text>`;
+    return o;
+  };
+  const box=(id,x,y,w,h,title,sub,accent,opt={})=>{
+    const cx=x+w/2,cy=y+h/2;
+    const goto=opt.goto?`<text class="goto" x="${x+w-13}" y="${y+17}">▶</text>`:"";
+    return `<g class="node ${accent}${opt.note?' note':''}" data-id="${id}"><rect class="box" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>${tb(cx,cy,title,sub)}${goto}</g>`;
+  };
+  const cyl=(id,x,y,w,h,title,sub,accent)=>{
+    const ry=9,cx=x+w/2,cy=y+h/2;
+    const body=`M${x} ${y+ry} a ${w/2} ${ry} 0 0 1 ${w} 0 v ${h-2*ry} a ${w/2} ${ry} 0 0 1 ${-w} 0 Z`;
+    const lid=`M${x} ${y+ry} a ${w/2} ${ry} 0 0 0 ${w} 0`;
+    return `<g class="node ${accent}" data-id="${id}"><path class="box" d="${body}"/><path class="cyl-top" d="${lid}"/>${tb(cx,cy+2,title,sub)}</g>`;
+  };
+  const arrow=(x1,y1,x2,y2,color,marker,dash,cls="")=>
+    `<path class="sysedge ${cls}" d="M${x1} ${y1} L${x2} ${y2}" fill="none" stroke="${color}" stroke-width="2.3" ${dash?'stroke-dasharray="6 5"':""} marker-end="url(#arr-${marker})"/>`;
+  const curve=(x1,y1,x2,y2,dip,color,marker,dash,cls="")=>
+    `<path class="sysedge ${cls}" d="M${x1} ${y1} C ${x1} ${y1+dip} ${x2} ${y2+dip} ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="2.3" ${dash?'stroke-dasharray="6 5"':""} marker-end="url(#arr-${marker})"/>`;
+  const badge=(cx,cy,n,color)=>
+    `<g class="badge"><circle cx="${cx}" cy="${cy}" r="11" fill="${color}" stroke="#0b1020" stroke-width="2"/><text x="${cx}" y="${cy+4}" text-anchor="middle" font-size="12" font-weight="700" fill="#0b1020">${n}</text></g>`;
+  const lab=(x,y,t,strong,anchor="middle")=>`<text class="syslabel ${strong?"strong":""}" x="${x}" y="${y}" text-anchor="${anchor}">${esc(t)}</text>`;
+  const laneT=(x,y,t,c)=>`<text class="laneT" x="${x}" y="${y}" fill="${c}">${esc(t)}</text>`;
+  const callout=(id,x,y,w,h,title,color,lines)=>{
+    let o=`<g class="node note" data-id="${id}" style="color:${color}"><rect class="box" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>`;
+    o+=`<text class="calloutT" x="${x+14}" y="${y+24}" fill="${color}">${esc(title)}</text>`;
+    lines.forEach((ln,i)=>o+=`<text class="calloutL" x="${x+14}" y="${y+48+i*19}">${esc(ln)}</text>`);
+    return o+"</g>";
+  };
+
+  let p=[markers()];
+  // lane dividers
+  p.push(`<line class="decor" x1="20" y1="243" x2="986" y2="243"/>`);
+  p.push(`<line class="decor" x1="20" y1="495" x2="986" y2="495"/>`);
+
+  // lane titles
+  p.push(laneT(40,68,"REGISTER & VERIFY  ·  bootstrap (unsigned)",G));
+  p.push(laneT(40,270,"WRITE PATH  ·  store a vault",R));
+  p.push(laneT(40,520,"READ PATH  ·  retrieve a vault",B));
+
+  // ---- REGISTER lane ----
+  p.push(box("sysClient",40,92,120,72,["Client"],"Mobile / Web","client"));
+  p.push(box("sysRegApi",300,96,180,64,["Server","/register · /verify"],null,"server"));
+  p.push(cyl("sysDbAccounts",820,92,150,78,["SQLite"],"accounts","client"));
+  p.push(arrow(160,114,298,114,G,"ok",false,"e-sysClient e-sysRegApi"));
+  p.push(badge(182,114,1,G)); p.push(lab(240,106,"POST /register"));
+  p.push(arrow(480,114,818,114,G,"ok",false,"e-sysRegApi e-sysDbAccounts"));
+  p.push(badge(500,114,2,G)); p.push(lab(650,106,"INSERT account (pending) + token"));
+  p.push(curve(350,160,120,164,44,G,"ok",true,"e-sysRegApi e-sysClient"));
+  p.push(badge(238,196,3,G)); p.push(lab(300,214,"✉ mock email → verification token"));
+  p.push(arrow(160,146,298,146,G,"ok",false,"e-sysClient e-sysRegApi"));
+  p.push(badge(182,146,4,G)); p.push(lab(240,160,"POST /verify {token}"));
+  p.push(arrow(480,146,818,146,G,"ok",false,"e-sysRegApi e-sysDbAccounts"));
+  p.push(badge(500,146,5,G)); p.push(lab(650,160,"status = active"));
+
+  // ---- WRITE lane ----
+  p.push(box("sysClient",40,282,120,92,["Client"],"derive · encrypt · sign","client"));
+  p.push(box("sysStoreApi",300,292,180,68,["Server","/vault — store"],null,"server"));
+  p.push(box("sysPipeline",540,286,210,88,["Auth pipeline"],"verify sig · freshness · nonce","server",{goto:1}));
+  p.push(cyl("sysDbVaults",810,288,150,82,["SQLite"],"vaults","client"));
+  p.push(arrow(160,314,298,314,R,"reject",false,"e-sysClient e-sysStoreApi"));
+  p.push(badge(182,314,1,R)); p.push(lab(236,304,"POST /vault (store)",true)); p.push(lab(236,340,"{ signed · encrypted blob }"));
+  p.push(arrow(480,326,538,326,R,"reject",false,"e-sysStoreApi e-sysPipeline"));
+  p.push(badge(510,312,2,R)); p.push(lab(509,352,"authenticate"));
+  p.push(arrow(750,328,808,328,R,"reject",false,"e-sysPipeline e-sysDbVaults"));
+  p.push(badge(780,314,3,R)); p.push(lab(780,352,"UPSERT blob")); p.push(lab(780,366,"+ bump version & nonce"));
+  p.push(curve(300,360,160,374,40,R,"reject",true,"e-sysStoreApi e-sysClient"));
+  p.push(badge(236,404,4,R)); p.push(lab(236,420,"200  { version }"));
+
+  // ---- READ lane ----
+  p.push(box("sysClient",40,522,120,92,["Client"],"decrypts locally","client"));
+  p.push(box("sysRetrieveApi",300,532,180,68,["Server","/vault — retrieve"],null,"server"));
+  p.push(box("sysPipeline",540,526,210,88,["Auth pipeline"],"verify sig · nonce","server",{goto:1}));
+  p.push(cyl("sysDbVaults",810,528,150,82,["SQLite"],"vaults","client"));
+  p.push(arrow(160,554,298,554,B,"flow",false,"e-sysClient e-sysRetrieveApi"));
+  p.push(badge(182,554,1,B)); p.push(lab(236,544,"POST /vault (retrieve)",true));
+  p.push(arrow(480,566,538,566,B,"flow",false,"e-sysRetrieveApi e-sysPipeline"));
+  p.push(badge(510,552,2,B)); p.push(lab(509,592,"authenticate"));
+  p.push(arrow(750,568,808,568,B,"flow",false,"e-sysPipeline e-sysDbVaults"));
+  p.push(badge(780,554,3,B)); p.push(lab(780,592,"SELECT blob"));
+  p.push(curve(300,600,160,614,40,B,"flow",true,"e-sysRetrieveApi e-sysClient"));
+  p.push(badge(236,644,4,B)); p.push(lab(236,660,"{ encrypted blob }"));
+  p.push(badge(118,700,5,B)); p.push(lab(170,704,"decrypt_vault() → plaintext ✓",false,"start"));
+
+  // ---- callouts ----
+  p.push(callout("sysZk",1000,92,186,150,"ZERO-KNOWLEDGE","#fbbf24",
+    ["Server stores only:","• ciphertext blobs","• public keys · nonces","","It has no vault key and","cannot decrypt anything."]));
+  p.push(callout("sysSecurity",1000,288,186,324,"SECURITY MODEL","#4ade80",
+    ["• Keys ← email + master","   password (scrypt→HKDF)","• Every store/retrieve is","   Ed25519-signed","• Replay-proof: strictly","   increasing nonce (HWM)","• Encrypt / decrypt only","   on the client","• TLS protects transit"]));
+
+  const svg=document.getElementById("svg-system");
+  svg.setAttribute("viewBox","0 0 1200 740");
+  svg.innerHTML=p.join("");
+  wire("system");
+}
+
+/* ---------- view data ---------- */
+const VIEWS={
+  pipeline:{
+    viewBox:"0 0 980 712",
+    extras:`<text class="decor-t" x="330" y="28" style="letter-spacing:1px">EVERY SIGNED REQUEST</text>
+            <text class="decor-t" x="770" y="28" style="letter-spacing:1px;fill:var(--danger)">REJECTIONS</text>
+            <circle cx="162" cy="672" r="6" fill="#c084fc"/>
+            <text x="178" y="676" class="legtxt">Specific to this zero-knowledge design — Ed25519 request-signing + nonce replay (gates 1 · 3 · 5)</text>
+            <circle cx="162" cy="696" r="6" fill="#9fb0c9"/>
+            <text x="178" y="700" class="legtxt">Generic — the authenticate → validate → dispatch that every service has (gates 2 · 4 · 6)</text>`,
+    frames:[],
+    nodes:{
+      entry:{x:150,y:44,w:360,h:46,title:["POST /vault — signed envelope"],sub:"",accent:"server"},
+      step1:{x:150,y:118,w:360,h:58,title:["1 · Verify signature"],sub:"Ed25519; unknown email → dummy key",accent:"specific"},
+      step2:{x:150,y:208,w:360,h:58,title:["2 · Check account state"],sub:"must be verified / active",accent:"generic"},
+      step3:{x:150,y:298,w:360,h:58,title:["3 · Freshness window"],sub:"≤ 2 s future · ≤ 5 min past",accent:"specific"},
+      step4:{x:150,y:388,w:360,h:58,title:["4 · Validate payload"],sub:"base64 → JSON → known type",accent:"generic"},
+      step5:{x:150,y:478,w:360,h:58,title:["5 · Bump nonce (atomic)"],sub:"UPDATE … WHERE last_nonce < nonce",accent:"specific"},
+      step6:{x:150,y:568,w:360,h:58,title:["6 · Dispatch"],sub:"store → upsert · retrieve → read",accent:"generic"},
+      r1:{x:628,y:122,w:300,h:50,title:["401 invalid_signature"],sub:"forged · altered · unknown email",accent:"danger"},
+      r2:{x:628,y:212,w:300,h:50,title:["403 not_verified"],sub:"email not yet verified",accent:"danger"},
+      r3:{x:628,y:302,w:300,h:50,title:["401 stale_request"],sub:"nonce outside the window",accent:"danger"},
+      r4:{x:628,y:392,w:300,h:50,title:["400 invalid_request / unknown_type"],sub:"malformed or unknown op",accent:"danger"},
+      r5:{x:628,y:482,w:300,h:50,title:["409 replay_detected"],sub:"nonce not strictly increasing",accent:"danger"},
+      oknode:{x:628,y:572,w:300,h:50,title:["200 OK"],sub:"stored / vault returned",accent:"ok"}
+    },
+    edges:[
+      {from:"entry",to:"step1"},{from:"step1",to:"step2"},{from:"step2",to:"step3"},
+      {from:"step3",to:"step4"},{from:"step4",to:"step5"},{from:"step5",to:"step6"},
+      {from:"step1",to:"r1",fromSide:"right",toSide:"left",kind:"reject"},
+      {from:"step2",to:"r2",fromSide:"right",toSide:"left",kind:"reject"},
+      {from:"step3",to:"r3",fromSide:"right",toSide:"left",kind:"reject"},
+      {from:"step4",to:"r4",fromSide:"right",toSide:"left",kind:"reject"},
+      {from:"step5",to:"r5",fromSide:"right",toSide:"left",kind:"reject"},
+      {from:"step6",to:"oknode",fromSide:"right",toSide:"left",kind:"ok"}
+    ]
+  },
+  keys:{
+    viewBox:"0 0 980 616",
+    extras:`<text class="decor-t" x="260" y="302" style="letter-spacing:1px;fill:var(--client)">SIGNING BRANCH</text>
+            <text class="decor-t" x="720" y="302" style="letter-spacing:1px;fill:var(--secret)">VAULT BRANCH</text>
+            <text class="legtxt" x="490" y="592" text-anchor="middle">“32 bytes” = 256 bits — just the length of each key (a standard strong key size).</text>`,
+    frames:[],
+    nodes:{
+      kmaster:{x:325,y:30,w:330,h:56,title:["Email + Master Password"],sub:"what you type — the only inputs",accent:"secret"},
+      kscrypt:{x:310,y:120,w:360,h:60,title:["scrypt — \"password stretcher\""],sub:"deliberately slow, so guessing is expensive",accent:"client"},
+      ksecret:{x:340,y:214,w:300,h:54,title:["master secret · 32 bytes"],sub:"one 256-bit secret, split into two below",accent:"client"},
+      khk1:{x:105,y:318,w:310,h:56,title:["HKDF — \"key splitter\""],sub:"makes an independent signing key",accent:"client"},
+      kseed:{x:105,y:404,w:310,h:54,title:["Ed25519 seed · 32 bytes"],sub:"this seed is the signing private key",accent:"client"},
+      ksign:{x:105,y:490,w:310,h:60,title:["signing key + public key"],sub:"proves it's you · public key is registered",accent:"server"},
+      khk2:{x:565,y:318,w:310,h:56,title:["HKDF — \"key splitter\""],sub:"makes an independent vault key",accent:"secret"},
+      kvault:{x:565,y:404,w:310,h:54,title:["AES-256 key · 32 bytes"],sub:"the key that encrypts your passwords",accent:"secret"},
+      kuse:{x:565,y:490,w:310,h:60,title:["encrypt / decrypt vault"],sub:"locks your passwords · client-only",accent:"secret"}
+    },
+    edges:[
+      {from:"kmaster",to:"kscrypt"},{from:"kscrypt",to:"ksecret"},
+      {from:"ksecret",to:"khk1",kind:"key"},{from:"ksecret",to:"khk2",kind:"key"},
+      {from:"khk1",to:"kseed",kind:"key"},{from:"kseed",to:"ksign",kind:"key"},
+      {from:"khk2",to:"kvault",kind:"key"},{from:"kvault",to:"kuse",kind:"key"}
+    ]
+  }
+};
+
+/* ---------- details for the side panel ---------- */
+const FALLBACK={tag:"server",file:"",p:"",pts:[]};
+const DETAILS={
+  sysClient:{t:"Client (Mobile / Web)",tag:"client",file:"vaultbackup/client/session.py · crypto.py",p:"The only trusted party. It derives all keys from email + master password, encrypts/decrypts the vault (AES-GCM), and signs every request (Ed25519).",pts:["All secrets live here — nothing is persisted or synced.","Recovery works from email + master password alone."]},
+  sysRegApi:{t:"Server · /register + /verify",tag:"server",file:"vaultbackup/server/service.py",p:"Unsigned bootstrap: binds a public key to an email, then activates the account after the mocked email verification.",pts:["No signature yet — the key is still being established.","In production the token is emailed; the demo returns it to run offline."],
+    body:`POST /register   (unsigned)
+{
+  "email": "test@example.com",
+  "public_key": "<base64>",
+  "key_algorithm": "ed25519"
+}
+
+POST /verify   (unsigned)
+{
+  "email": "test@example.com",
+  "token": "<token>"
+}`},
+  sysStoreApi:{t:"Server · /vault (store)",tag:"server",file:"vaultbackup/server/app.py",p:"Entry point for a signed store. It runs the envelope through the auth pipeline, then upserts the opaque blob.",pts:["Request body is size-capped before parsing.","Runs in a worker thread so a SQLite fsync never stalls the loop."],goto:"pipeline",
+    body:`POST /vault   (signed)
+{
+  "email": "test@example.com",
+  "payload": "<base64>",
+  "nonce": 123,
+  "signature": "<base64>"
+}
+
+payload (decoded) =
+{
+  "type": "store",
+  "vault": "<base64 encrypted blob>"
+}`},
+  sysRetrieveApi:{t:"Server · /vault (retrieve)",tag:"server",file:"vaultbackup/server/app.py",p:"Signed retrieve: authenticate, read the blob, return it for the client to decrypt. The server returns ciphertext only.",pts:["Same six gates as store.","The server never decrypts or inspects the blob."],goto:"pipeline",
+    body:`POST /vault   (signed)
+{
+  "email": "test@example.com",
+  "payload": "<base64>",
+  "nonce": 123,
+  "signature": "<base64>"
+}
+
+payload (decoded) =
+{
+  "type": "retrieve"
+}`},
+  sysPipeline:{t:"Auth & replay pipeline",tag:"server",file:"vaultbackup/server/service.py · handle_envelope",p:"Six ordered gates: verify signature → account state → freshness → validate payload → atomic nonce bump → dispatch.",pts:["Rejects invalid, altered, replayed, and stale requests.","Open the Server Pipeline view for the full breakdown."],goto:"pipeline"},
+  sysDbAccounts:{t:"SQLite · accounts",tag:"client",file:"vaultbackup/server/storage.py",p:"Durable account records: email → public key, status, verification token, and the per-account nonce high-water mark. One SQLite file (vaultbackup.db) holds both tables.",pts:["The nonce HWM is advanced by an atomic conditional UPDATE.","File-backed, so it survives a restart."],
+    schema:{table:"accounts",cols:[
+      ["email","TEXT · PK","account id — also the scrypt salt"],
+      ["public_key","BLOB","raw 32-byte Ed25519 key"],
+      ["key_algorithm","TEXT","'ed25519'"],
+      ["status","TEXT","'pending' | 'active'"],
+      ["verification_token","TEXT","NULL once verified"],
+      ["last_nonce","INTEGER","replay high-water mark (default 0)"],
+      ["created_at","TEXT","ISO-8601 timestamp"],
+      ["verified_at","TEXT","ISO-8601 · nullable"]
+    ]}},
+  sysDbVaults:{t:"SQLite · vaults",tag:"client",file:"vaultbackup/server/storage.py",p:"One opaque, client-encrypted blob per account plus a version counter. The server never inspects the contents. Shares the same vaultbackup.db file as accounts.",pts:["store → upsert (version++).","retrieve → select."],
+    schema:{table:"vaults",cols:[
+      ["email","TEXT · PK · FK","→ accounts(email) · ON DELETE CASCADE"],
+      ["blob","BLOB","opaque, client-encrypted vault"],
+      ["version","INTEGER","bumped on every store"],
+      ["updated_at","TEXT","ISO-8601 timestamp"]
+    ]}},
+  sysZk:{t:"Zero-knowledge invariant",tag:"secret",file:"design invariant",p:"The server holds ciphertext, public keys, and nonces — never a vault key.",pts:["A full database dump leaks nothing readable.","Confidentiality rests on the client-side master password."]},
+  sysSecurity:{t:"Security model",tag:"ok",file:"DESIGN.md",p:"How it stays safe with a tiny footprint — every property is enforced in the code shown in the other tabs.",pts:["Keys derived from email + master password (scrypt → HKDF).","Every store/retrieve is Ed25519-signed.","Replay-proof via a strictly-increasing nonce high-water mark.","Encrypt/decrypt happens only on the client; TLS protects transit."]},
+  master:{t:"Email + Master Password",tag:"secret",file:"client input",p:"The only two things a user supplies — on any device, at any time. Everything else is derived, so recovery needs nothing stored or synced.",pts:["Master password is the sole root secret; there is no reset or escrow.","Forgetting it makes the backup unrecoverable by design."]},
+  derive:{t:"derive_keys()",tag:"client",file:"vaultbackup/crypto.py",p:"Turns the password into key material: one expensive scrypt step, then cheap HKDF expansions into two domain-separated sub-keys.",pts:["scrypt N=2¹⁷ (~128 MiB) resists offline brute force.","HKDF splits into a signing key and a vault key that can't reveal each other."],goto:null},
+  signkey:{t:"Ed25519 signing key",tag:"client",file:"vaultbackup/crypto.py",p:"Authenticates every store/retrieve request. The 32-byte HKDF seed is the private key; the public key is registered with the server.",pts:["EdDSA — deterministic, fast, misuse-resistant.","Private key never leaves the client."]},
+  vaultkey:{t:"AES-256 vault key",tag:"secret",file:"vaultbackup/crypto.py",p:"Encrypts the vault locally. This key is the whole point of 'zero-knowledge' — it is never sent anywhere.",pts:["Derived with a distinct HKDF label from the signing key.","If the server is fully compromised, the vault stays confidential."]},
+  encrypt:{t:"encrypt_vault()",tag:"secret",file:"vaultbackup/crypto.py",p:"AES-256-GCM with a fresh random 12-byte nonce per call and the email bound as associated data.",pts:["Random nonce is mandatory: the key is deterministic, so nonce reuse would be catastrophic.","Blob = version(1) ‖ nonce(12) ‖ ciphertext+tag."]},
+  envelope:{t:"build_envelope() + sign",tag:"server",file:"vaultbackup/client/session.py",p:"Wraps the base64 payload in the spec's envelope and signs the canonical bytes covering email + payload + nonce.",pts:["Signs a fixed byte string, not raw JSON — no canonicalization ambiguity.","Nonce is a ms timestamp forced strictly increasing."]},
+  api:{t:"FastAPI routes",tag:"server",file:"vaultbackup/server/app.py",p:"Four endpoints. register/verify are unsigned bootstrap; /vault carries the signed envelope; /health is a liveness probe.",pts:["A 4 MiB body cap rejects oversized requests before parsing.","Data handlers run in a thread pool so SQLite fsync never stalls the loop."]},
+  service:{t:"VaultService — request pipeline",tag:"server",file:"vaultbackup/server/service.py",p:"The heart of authentication. Six ordered gates turn a signed envelope into a store/retrieve, rejecting anything invalid, altered, replayed, or stale.",pts:["Signature is verified before any account state is revealed.","Open the Server Pipeline view to walk all six gates."],goto:"pipeline"},
+  storage:{t:"SQLite storage",tag:"client",file:"vaultbackup/server/storage.py",p:"Two tables — accounts and vaults — in a single durable file, so the vault survives a restart.",pts:["Nonce high-water mark is an atomic conditional UPDATE (replay-proof).","WAL mode; writes serialized by a lock."]},
+  zk:{t:"Zero-knowledge boundary",tag:"secret",file:"design invariant",p:"The server only ever holds ciphertext, public keys, and nonces. It has no path to the vault key and cannot decrypt anything.",pts:["A database dump leaks nothing but opaque blobs.","Confidentiality rests on the client-side master password alone."]},
+
+  entry:{t:"POST /vault",tag:"server",file:"vaultbackup/server/app.py",p:"The single authenticated endpoint. The envelope's payload.type selects store or retrieve.",pts:[]},
+  step1:{t:"1 · Verify signature",tag:"specific",file:"service.py · handle_envelope",p:"Ed25519 verification over (email, payload, nonce). Runs FIRST, before any account detail is exposed.",pts:["SPECIFIC to this design: per-request signatures replace a login/session token.","Unknown email is verified against a dummy key → same 401 as a bad signature (no enumeration).","Any tampering with a signed field breaks verification."]},
+  step2:{t:"2 · Check account state",tag:"generic",file:"service.py · handle_envelope",p:"Only a signature-valid caller reaches here; the account must be verified/active.",pts:["GENERIC: every service checks the account is active/authorized.","A pending account returns 403 not_verified — but only to its real key-holder."]},
+  step3:{t:"3 · Freshness window",tag:"specific",file:"service.py · handle_envelope",p:"The nonce (a ms clock) must be at most 2 s in the future and 5 min in the past.",pts:["SPECIFIC: part of the replay defence, needed because requests are signed and capturable.","The tight future bound stops a fast clock from poisoning the high-water mark and locking the account out."]},
+  step4:{t:"4 · Validate payload",tag:"generic",file:"service.py · handle_envelope",p:"Decode base64 → parse JSON → require a known type (store/retrieve). Done before consuming the nonce.",pts:["GENERIC: every service validates its input.","A malformed-but-authentic request can be retried without burning its nonce."]},
+  step5:{t:"5 · Bump nonce (atomic)",tag:"specific",file:"storage.py · check_and_bump_nonce",p:"A single conditional UPDATE accepts the nonce only if it exceeds the last — the core anti-replay gate.",pts:["SPECIFIC: explicit replay protection that session-cookie services usually don't need.","Atomic: two identical nonces can never both succeed.","This is the last gate before any state change."]},
+  step6:{t:"6 · Dispatch",tag:"generic",file:"service.py · _store / _retrieve",p:"store upserts the opaque blob (bumping a version); retrieve returns it. The server never inspects the contents.",pts:["GENERIC: ordinary request routing to a handler."]},
+  r1:{t:"401 invalid_signature",tag:"danger",file:"rejection",p:"Forged signature, a tampered field, or an unregistered email — all indistinguishable to an unauthenticated caller.",pts:[]},
+  r2:{t:"403 not_verified",tag:"danger",file:"rejection",p:"The account exists and the signature is valid, but the email was never verified.",pts:[]},
+  r3:{t:"401 stale_request",tag:"danger",file:"rejection",p:"The nonce is too far in the future or too old to be trusted.",pts:[]},
+  r4:{t:"400 invalid_request",tag:"danger",file:"rejection",p:"The payload isn't valid base64 JSON, or its type isn't store/retrieve.",pts:[]},
+  r5:{t:"409 replay_detected",tag:"danger",file:"rejection",p:"A genuine, correctly-signed request replayed — its nonce is not strictly greater than the last accepted.",pts:[]},
+  oknode:{t:"200 OK",tag:"ok",file:"success",p:"The vault was stored (with a new version) or returned to the client for local decryption.",pts:[]},
+
+  kmaster:{t:"Email + Master Password",tag:"secret",file:"inputs",p:"Both branches of the key tree start here. Determinism from these two values is what makes stateless recovery possible.",pts:[]},
+  kscrypt:{t:"scrypt",tag:"client",file:"crypto.derive_keys",p:"Memory-hard stretch of the low-entropy password. The salt is the email — public and predictable — so the cost parameter is the real defense.",pts:["N=2¹⁷ sizes it for a long-term secret, not interactive login."]},
+  ksecret:{t:"master secret · 32 bytes",tag:"client",file:"crypto.derive_keys",p:"The single high-entropy secret (32 bytes = 256 bits) that HKDF fans out into independent sub-keys.",pts:[]},
+  khk1:{t:"HKDF — signing",tag:"client",file:"crypto._hkdf",p:"Domain-separated expansion into the Ed25519 seed. Its label differs from the vault label, so the two outputs are independent.",pts:[]},
+  kseed:{t:"Ed25519 seed · 32 bytes",tag:"client",file:"crypto.derive_keys",p:"For Ed25519 the private key simply is a 32-byte (256-bit) seed — it drops straight out of HKDF.",pts:[]},
+  ksign:{t:"signing key + public key",tag:"server",file:"crypto.derive_keys",p:"Private key signs requests; the public key is sent once at registration and stored by the server.",pts:[]},
+  khk2:{t:"HKDF — vault",tag:"secret",file:"crypto._hkdf",p:"Domain-separated expansion into the AES vault key.",pts:[]},
+  kvault:{t:"AES-256 key · 32 bytes",tag:"secret",file:"crypto.derive_keys",p:"The symmetric key (32 bytes = 256 bits) that encrypts/decrypts the vault contents.",pts:[]},
+  kuse:{t:"encrypt / decrypt vault",tag:"secret",file:"crypto.encrypt_vault / decrypt_vault",p:"Both operations happen only on the client. The server stores the AEAD output and nothing else.",pts:[]},
+
+  l1:{t:"1 · Derive keys",tag:"client",file:"demo.py",p:"The client derives its signing and vault keys from the master password. No network call yet.",pts:[]},
+  l2:{t:"2 · Register",tag:"server",file:"POST /register",p:"Associates the email with the public key. The account starts pending.",pts:["Unsigned — there is no key to sign with yet."]},
+  l3:{t:"3 · Verify email",tag:"server",file:"POST /verify",p:"Completes the mocked email check with the returned token; the account becomes active.",pts:["In production the token is emailed, never returned by the API."]},
+  l4:{t:"4 · Encrypt vault",tag:"secret",file:"demo.py",p:"The sample vault is encrypted locally with the AES vault key before it ever leaves the device.",pts:[]},
+  l5:{t:"5 · Store",tag:"server",file:"POST /vault (store)",p:"A signed envelope carries the opaque blob to the server, which persists it in SQLite.",pts:[]},
+  l6:{t:"6 · Retrieve",tag:"server",file:"POST /vault (retrieve)",p:"A second signed envelope fetches the blob back.",pts:[]},
+  l7:{t:"7 · Confirm match",tag:"ok",file:"demo.py",p:"The client decrypts the blob and asserts it equals the original — proving the round trip and persistence.",pts:[]}
+};
+
+function schemaHtml(s){
+  if(!s) return "";
+  const rows=s.cols.map(c=>`<tr><td class="col mono">${esc(c[0])}</td><td class="ty">${esc(c[1])}</td><td>${esc(c[2])}</td></tr>`).join("");
+  return `<div class="schema-h">Table · <code>${esc(s.table)}</code></div><table class="schema"><tbody>${rows}</tbody></table>`;
+}
+function select(view,id,el){
+  document.querySelectorAll("#svg-"+view+" .node").forEach(n=>n.classList.remove("sel"));
+  const g=el||document.querySelector(`#svg-${view} .node[data-id="${id}"]`);
+  if(g) g.classList.add("sel");
+  const d=DETAILS[id]||FALLBACK;
+  const pts=(d.pts||[]).map(x=>`<li>${x}</li>`).join("");
+  const gotoBtn=d.goto?`<button class="btn goto-btn" onclick="switchView('${d.goto}')">Open the ${d.goto} view ▶</button>`:"";
+  document.getElementById("panel").innerHTML=
+    `<span class="chip ${d.tag}">${d.tag}</span>
+     <h3>${esc(d.t)}</h3>
+     ${d.file?`<div class="file mono">${esc(d.file)}</div>`:""}
+     <p>${d.p}</p>
+     ${pts?`<ul>${pts}</ul>`:""}
+     ${schemaHtml(d.schema)}
+     ${d.body?`<pre class="code">${esc(d.body)}</pre>`:""}
+     ${gotoBtn}`;
+}
+
+const INTRO={
+  system:{tag:"server",t:"System architecture",p:"Three request paths across the real components — registration/verification (green), the write path to store a vault (red), and the read path to retrieve it (blue). Follow the numbered arrows; hover to trace flows. Click any component for detail — the Server boxes show that endpoint's request body (JSON)."},
+  pipeline:{tag:"server",t:"Server request pipeline",p:"Every signed request to /vault runs this gauntlet top-to-bottom; each gate can reject (red, right). Gates are colour-coded: violet = specific to this zero-knowledge design (request-signing + replay), slate = generic steps every service has. Click a gate for detail."},
+  keys:{tag:"secret",t:"Key derivation",p:"One email + password becomes two independent 32-byte (256-bit) keys. scrypt is a deliberately slow “password stretcher” that makes guessing expensive; HKDF then splits its output into a signing key and a separate vault key that can't reveal each other. Click any box for detail."},
+  schema:{tag:"client",t:"Database schema",p:"The two SQLite tables behind the service — accounts and vaults — with every column, type, and constraint, exactly as defined in storage.py."}
+};
+function setIntro(view){
+  const d=INTRO[view];
+  document.getElementById("panel").innerHTML=`<span class="chip ${d.tag}">${d.t.toLowerCase()}</span><h3>${d.t}</h3><p>${d.p}</p><p style="color:var(--faint)">Select a box to dig in.</p>`;
+}
+
+const TITLES={system:"System architecture — click any box for detail",pipeline:"Server pipeline — six gates, each can reject",keys:"Key derivation — one password → two keys",schema:"Database schema — tables, columns & relationships"};
+const KNOWN=["system","pipeline","keys","schema"];
+function switchView(view){
+  if(!KNOWN.includes(view)) view="system";
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
+  document.querySelectorAll(".view").forEach(v=>v.classList.remove("active"));
+  document.getElementById("view-"+view).classList.add("active");
+  document.getElementById("stage-title").textContent=TITLES[view];
+  if(("#"+view)!==location.hash){ try{history.replaceState(null,"","#"+view);}catch(e){} }
+  setIntro(view);
+}
+document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>switchView(t.dataset.view)));
+
+/* database-schema view (HTML) */
+(function renderSchema(){
+  const kb=k=>k==="PK"?'<span class="kb pk">PK</span>':k==="FK"?'<span class="kb fk">FK</span>':'<span class="kb nl">null</span>';
+  const SCHEMA=[
+    {name:"accounts", note:"one row per registered email", cols:[
+      {c:"email", t:"TEXT", k:["PK"], n:"account id — also the scrypt salt"},
+      {c:"public_key", t:"BLOB", k:[], n:"raw 32-byte Ed25519 key · NOT NULL"},
+      {c:"key_algorithm", t:"TEXT", k:[], n:"'ed25519' · NOT NULL"},
+      {c:"status", t:"TEXT", k:[], n:"'pending' → 'active' · NOT NULL"},
+      {c:"verification_token", t:"TEXT", k:["NULL"], n:"NULL once verified"},
+      {c:"last_nonce", t:"INTEGER", k:[], n:"replay high-water mark · NOT NULL, default 0"},
+      {c:"created_at", t:"TEXT", k:[], n:"ISO-8601 timestamp · NOT NULL"},
+      {c:"verified_at", t:"TEXT", k:["NULL"], n:"ISO-8601 · set when verified"}
+    ]},
+    {name:"vaults", note:"one row per stored vault", cols:[
+      {c:"email", t:"TEXT", k:["PK","FK"], n:"→ accounts(email) · ON DELETE CASCADE"},
+      {c:"blob", t:"BLOB", k:[], n:"opaque, client-encrypted vault · NOT NULL"},
+      {c:"version", t:"INTEGER", k:[], n:"bumped on every store · NOT NULL"},
+      {c:"updated_at", t:"TEXT", k:[], n:"ISO-8601 timestamp · NOT NULL"}
+    ]}
+  ];
+  const tbl=t=>`<div class="tbl"><div class="thead"><span class="tname">${t.name}</span>`+
+    `<span class="tmeta">${t.cols.length} columns · ${esc(t.note)}</span></div>`+
+    t.cols.map(c=>`<div class="trow"><div class="r1"><span class="cn">${esc(c.c)}</span>`+
+      `${(c.k||[]).map(kb).join("")}<span class="ct">${esc(c.t)}</span></div>`+
+      `<div class="cnote">${esc(c.n)}</div></div>`).join("")+`</div>`;
+  document.getElementById("view-schema").innerHTML=
+    `<div class="schema-wrap">${SCHEMA.map(tbl).join("")}</div>
+     <div class="rel">🔗 <span><b>accounts</b> <span class="relk">1</span> ──○ <span class="relk">0..1</span> <b>vaults</b></span>`+
+     `<span>— <span class="relk">vaults.email</span> references <span class="relk">accounts.email</span> with <b>ON DELETE CASCADE</b>; each account has at most one vault (latest-wins).</span></div>
+     <div class="dbnote"><b>Storage:</b> a single SQLite file (<code>vaultbackup.db</code>) in WAL mode, created and accessed in <code>vaultbackup/server/storage.py</code>. The vault survives a server restart.</div>`;
+})();
+
+/* init — hash can be "#view" or "#view/nodeId" (deep-link to a selected box) */
+["pipeline","keys"].forEach(build);
+buildSystem();
+(function(){
+  const [v,nid]=(location.hash||"").replace("#","").split("/");
+  switchView(v||"system");
+  if(nid){ const g=document.querySelector(`#svg-${v||"system"} .node[data-id="${nid}"]`); if(g) select(v||"system",nid); }
+})();
+window.addEventListener("hashchange",()=>switchView((location.hash||"").replace("#","").split("/")[0]));
+</script>
+</body>
+</html>

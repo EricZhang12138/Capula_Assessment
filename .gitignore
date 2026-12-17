@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+.pytest_cache/
+cert.pem
+key.pem
+
+# Exercise brief — not republished publicly
+Capula_Exercise_-_tech_grads.pdf
